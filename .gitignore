@@ -13,7 +13,7 @@ wheels/
 output/
 uploads/
 .env
-.audiobook_tmp/
+.audiobook_cache/
 
 # Local agent / IDE (optional)
 .claude/

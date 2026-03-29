@@ -6,6 +6,7 @@ md2audiobook web UI - Flask server for the markdown-to-audiobook converter.
 import json
 import queue
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from flask import Flask, Response, jsonify, render_template, request, send_file
 from md2audiobook import (
     DEFAULT_MODEL,
     DEFAULT_VOICE,
+    audiobook_chunk_cache_dir,
     clean_for_speech,
     combine_mp3_files,
     generate_section_header,
@@ -142,11 +144,10 @@ def run_generation(job: dict):
         cost = (total_chars / 1_000_000) * rate
         log(f"{total_chars:,} characters, {len(all_chunks)} chunks, ~${cost:.2f}")
 
-        # Create temp dir for chunks
-        OUTPUT_DIR.mkdir(exist_ok=True)
-        tmp_dir = OUTPUT_DIR / f"tmp_{job['id']}"
-        tmp_dir.mkdir(exist_ok=True)
+        cache_dir = audiobook_chunk_cache_dir(Path(filepath), voice, model)
+        log(f"Chunk cache: {cache_dir} (existing files are reused)")
 
+        OUTPUT_DIR.mkdir(exist_ok=True)
         chunk_files = []
         for i, chunk in enumerate(all_chunks):
             if stop_event.is_set():
@@ -154,24 +155,25 @@ def run_generation(job: dict):
                 q.put(("error_msg", {"message": "Generation stopped"}))
                 return
 
-            chunk_path = tmp_dir / f"chunk_{i:04d}.mp3"
+            chunk_path = cache_dir / f"chunk_{i:04d}.mp3"
             chunk_files.append(chunk_path)
 
             preview = chunk[:80].replace("\n", " ")
+            if chunk_path.exists():
+                log(f"[{i + 1}/{len(all_chunks)}] Skipping (cached): {preview}...")
+                progress(i + 1, len(all_chunks))
+                continue
+
             log(f"[{i + 1}/{len(all_chunks)}] {preview}...")
             synthesize_speech(client, chunk, chunk_path, voice=voice, model=model)
             progress(i + 1, len(all_chunks))
+            time.sleep(0.2)
 
         # Combine
         log("Combining audio chunks...")
         output_path = OUTPUT_DIR / job["output_filename"]
         combine_mp3_files(chunk_files, output_path)
         job["output_path"] = output_path
-
-        # Clean up temp files
-        for f in chunk_files:
-            f.unlink(missing_ok=True)
-        tmp_dir.rmdir()
 
         file_size_mb = output_path.stat().st_size / (1024 * 1024)
         q.put(

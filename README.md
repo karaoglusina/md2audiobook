@@ -10,8 +10,19 @@ Requires [uv](https://docs.astral.sh/uv/) and an OpenAI API key.
 
 ```bash
 uv sync
-export OPENAI_API_KEY="sk-..."
 ```
+
+Set the key once using either:
+
+- **`.env` file** in the project root (gitignored):
+
+  ```bash
+  echo 'OPENAI_API_KEY=sk-...' > .env
+  ```
+
+  Values are loaded automatically when you run the CLI or web app.
+
+- **Your shell or OS environment** — the OpenAI client also reads `OPENAI_API_KEY` if it is already exported or set in your profile.
 
 ## Usage
 
@@ -35,7 +46,7 @@ uv run python md2audiobook.py "my_document.md"
 |------|-------------|---------|
 | `-o`, `--output` | Output MP3 file path | `<input_name>.mp3` |
 | `-v`, `--voice` | TTS voice | `onyx` |
-| `-m`, `--model` | TTS model (`tts-1` or `tts-1-hd`) | `tts-1-hd` |
+| `-m`, `--model` | TTS model (`tts-1` or `tts-1-hd`) | `tts-1` |
 
 ### Voices
 
@@ -73,7 +84,7 @@ uv run python md2audiobook.py my_document.md -m tts-1
 4. **Synthesize** — Sends each chunk to OpenAI TTS and saves the audio
 5. **Combine** — Concatenates all audio chunks into a single MP3
 
-Intermediate chunks are cached in a `.audiobook_tmp` directory, so interrupted runs can resume without re-synthesizing completed chunks.
+Chunk MP3s are kept under `.audiobook_cache/<hash>_<voice>_<model>/` next to the markdown file (for the web UI, that is beside the file under `uploads/`). Re-running with the same file content, voice, and model skips existing `chunk_N.mp3` files and only synthesizes what is missing.
 
 ## Cost
 

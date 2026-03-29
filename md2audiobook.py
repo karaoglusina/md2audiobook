@@ -7,12 +7,16 @@ them into a single audiobook file.
 """
 
 import argparse
+import hashlib
 import re
 import sys
 import time
 from pathlib import Path
 
+from dotenv import load_dotenv
 from openai import OpenAI
+
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 
 # OpenAI TTS has a 4096 character limit per request
@@ -38,6 +42,16 @@ TTS_VOICE_CHOICES = [
 DEFAULT_VOICE = "onyx"
 # tts-1 is available on more API projects than tts-1-hd; use -m tts-1-hd if yours allows it.
 DEFAULT_MODEL = "tts-1"
+
+
+def audiobook_chunk_cache_dir(source_path: Path, voice: str, model: str) -> Path:
+    """Stable directory for chunk_N.mp3 files. Same file bytes + voice + model share one cache."""
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()[:16]
+    safe_model = model.replace("/", "-").replace("\\", "-")
+    key = f"{digest}_{voice}_{safe_model}"
+    d = source_path.parent / ".audiobook_cache" / key
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def parse_markdown_to_sections(filepath: str) -> list[dict]:
@@ -210,9 +224,7 @@ def convert_md_to_audiobook(
         output_file = input_path.stem + ".mp3"
     output_path = Path(output_file)
 
-    # Create temp directory for intermediate files
-    tmp_dir = input_path.parent / ".audiobook_tmp"
-    tmp_dir.mkdir(exist_ok=True)
+    cache_dir = audiobook_chunk_cache_dir(input_path, voice, model)
 
     client = OpenAI()
 
@@ -240,7 +252,7 @@ def convert_md_to_audiobook(
     # Synthesize each chunk
     chunk_files = []
     for i, chunk in enumerate(all_chunks):
-        chunk_path = tmp_dir / f"chunk_{i:04d}.mp3"
+        chunk_path = cache_dir / f"chunk_{i:04d}.mp3"
         chunk_files.append(chunk_path)
 
         if chunk_path.exists():
@@ -262,11 +274,6 @@ def convert_md_to_audiobook(
     # Combine all chunks
     print(f"\nCombining {len(chunk_files)} audio chunks...")
     combine_mp3_files(chunk_files, output_path)
-
-    # Clean up temp files
-    for f in chunk_files:
-        f.unlink(missing_ok=True)
-    tmp_dir.rmdir()
 
     file_size_mb = output_path.stat().st_size / (1024 * 1024)
     print(f"\nDone! Output: {output_path} ({file_size_mb:.1f} MB)")
