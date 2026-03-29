@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""
+md2audiobook web UI - Flask server for the markdown-to-audiobook converter.
+"""
+
+import json
+import queue
+import threading
+import uuid
+from pathlib import Path
+
+from flask import Flask, Response, jsonify, render_template, request, send_file
+
+from md2audiobook import (
+    DEFAULT_MODEL,
+    DEFAULT_VOICE,
+    clean_for_speech,
+    combine_mp3_files,
+    generate_section_header,
+    parse_markdown_to_sections,
+    split_into_chunks,
+    synthesize_speech,
+)
+from openai import OpenAI
+
+app = Flask(__name__)
+
+# Store active jobs: job_id -> job_state
+jobs: dict[str, dict] = {}
+OUTPUT_DIR = Path("output")
+UPLOAD_DIR = Path("uploads")
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/analyze", methods=["POST"])
+def analyze():
+    """Upload a markdown file and return section analysis."""
+    if "file" not in request.files:
+        return jsonify({"error": "No file provided"}), 400
+
+    file = request.files["file"]
+    if not file.filename:
+        return jsonify({"error": "No file selected"}), 400
+
+    UPLOAD_DIR.mkdir(exist_ok=True)
+    filepath = UPLOAD_DIR / file.filename
+    file.save(filepath)
+
+    sections = parse_markdown_to_sections(str(filepath))
+    section_info = []
+    total_chars = 0
+
+    for section in sections:
+        header_text = generate_section_header(section["title"])
+        body_text = clean_for_speech(section["content"])
+        section_text = f"{header_text}.\n\n{body_text}"
+        chars = len(section_text)
+        total_chars += chars
+        section_info.append({"title": section["title"], "chars": chars})
+
+    return jsonify(
+        {
+            "sections": section_info,
+            "total_chars": total_chars,
+            "filename": file.filename,
+        }
+    )
+
+
+@app.route("/api/generate", methods=["POST"])
+def generate():
+    """Start audiobook generation in a background thread."""
+    if "file" not in request.files:
+        return jsonify({"error": "No file provided"}), 400
+
+    file = request.files["file"]
+    if not file.filename:
+        return jsonify({"error": "No file selected"}), 400
+
+    voice = request.form.get("voice", DEFAULT_VOICE)
+    model = request.form.get("model", DEFAULT_MODEL)
+
+    UPLOAD_DIR.mkdir(exist_ok=True)
+    filepath = UPLOAD_DIR / file.filename
+    file.save(filepath)
+
+    job_id = str(uuid.uuid4())[:8]
+    job = {
+        "id": job_id,
+        "filepath": filepath,
+        "voice": voice,
+        "model": model,
+        "queue": queue.Queue(),
+        "stop": threading.Event(),
+        "output_path": None,
+        "output_filename": Path(file.filename).stem + ".mp3",
+    }
+    jobs[job_id] = job
+
+    thread = threading.Thread(target=run_generation, args=(job,), daemon=True)
+    thread.start()
+
+    return jsonify({"job_id": job_id})
+
+
+def run_generation(job: dict):
+    """Background thread that runs the TTS pipeline."""
+    q = job["queue"]
+    stop_event = job["stop"]
+
+    def log(message, level="info"):
+        q.put(("log", {"message": message, "level": level}))
+
+    def progress(current, total):
+        q.put(("progress", {"current": current, "total": total}))
+
+    try:
+        client = OpenAI()
+        filepath = job["filepath"]
+        voice = job["voice"]
+        model = job["model"]
+
+        log(f"Parsing {filepath.name}...")
+        sections = parse_markdown_to_sections(str(filepath))
+        log(f"Found {len(sections)} sections")
+
+        # Build all chunks
+        all_chunks = []
+        for section in sections:
+            header_text = generate_section_header(section["title"])
+            body_text = clean_for_speech(section["content"])
+            section_text = f"{header_text}.\n\n{body_text}"
+            chunks = split_into_chunks(section_text)
+            all_chunks.extend(chunks)
+
+        total_chars = sum(len(c) for c in all_chunks)
+        rate = 30 if model == "tts-1-hd" else 15
+        cost = (total_chars / 1_000_000) * rate
+        log(f"{total_chars:,} characters, {len(all_chunks)} chunks, ~${cost:.2f}")
+
+        # Create temp dir for chunks
+        OUTPUT_DIR.mkdir(exist_ok=True)
+        tmp_dir = OUTPUT_DIR / f"tmp_{job['id']}"
+        tmp_dir.mkdir(exist_ok=True)
+
+        chunk_files = []
+        for i, chunk in enumerate(all_chunks):
+            if stop_event.is_set():
+                log("Stopped by user", "error")
+                q.put(("error_msg", {"message": "Generation stopped"}))
+                return
+
+            chunk_path = tmp_dir / f"chunk_{i:04d}.mp3"
+            chunk_files.append(chunk_path)
+
+            preview = chunk[:80].replace("\n", " ")
+            log(f"[{i + 1}/{len(all_chunks)}] {preview}...")
+            synthesize_speech(client, chunk, chunk_path, voice=voice, model=model)
+            progress(i + 1, len(all_chunks))
+
+        # Combine
+        log("Combining audio chunks...")
+        output_path = OUTPUT_DIR / job["output_filename"]
+        combine_mp3_files(chunk_files, output_path)
+        job["output_path"] = output_path
+
+        # Clean up temp files
+        for f in chunk_files:
+            f.unlink(missing_ok=True)
+        tmp_dir.rmdir()
+
+        file_size_mb = output_path.stat().st_size / (1024 * 1024)
+        q.put(
+            (
+                "done",
+                {
+                    "job_id": job["id"],
+                    "filename": job["output_filename"],
+                    "file_size": f"{file_size_mb:.1f} MB",
+                },
+            )
+        )
+
+    except Exception as e:
+        q.put(("error_msg", {"message": str(e)}))
+
+
+@app.route("/api/progress/<job_id>")
+def progress_stream(job_id):
+    """SSE endpoint for streaming progress updates."""
+    job = jobs.get(job_id)
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+
+    def stream():
+        while True:
+            try:
+                event_type, data = job["queue"].get(timeout=30)
+                yield f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
+                if event_type in ("done", "error_msg"):
+                    break
+            except queue.Empty:
+                # Send keepalive
+                yield ": keepalive\n\n"
+
+    return Response(stream(), mimetype="text/event-stream")
+
+
+@app.route("/api/stop", methods=["POST"])
+def stop():
+    """Stop the active generation."""
+    for job in jobs.values():
+        job["stop"].set()
+    return jsonify({"status": "stopping"})
+
+
+@app.route("/api/download/<job_id>")
+def download(job_id):
+    """Download the generated audiobook."""
+    job = jobs.get(job_id)
+    if not job or not job.get("output_path"):
+        return jsonify({"error": "File not found"}), 404
+
+    return send_file(
+        job["output_path"],
+        as_attachment=True,
+        download_name=job["output_filename"],
+        mimetype="audio/mpeg",
+    )
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description="md2audiobook web UI")
+    parser.add_argument("-p", "--port", type=int, default=5001, help="Port (default: 5001)")
+    parser.add_argument("--host", default="127.0.0.1", help="Host (default: 127.0.0.1)")
+    args = parser.parse_args()
+
+    print(f"Starting md2audiobook web UI at http://{args.host}:{args.port}")
+    app.run(host=args.host, port=args.port, debug=True, threaded=True)
+
+
+if __name__ == "__main__":
+    main()

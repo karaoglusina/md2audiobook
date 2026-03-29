@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>md2audiobook</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            min-height: 100vh;
+            color: #e0e0e0;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 40px 20px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 40px;
+        }
+
+        .header h1 {
+            font-size: 2rem;
+            font-weight: 700;
+            color: #fff;
+            margin-bottom: 8px;
+        }
+
+        .header p {
+            color: #8892b0;
+            font-size: 0.95rem;
+        }
+
+        .card {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            padding: 28px;
+            margin-bottom: 20px;
+            backdrop-filter: blur(10px);
+        }
+
+        .card h2 {
+            font-size: 1rem;
+            font-weight: 600;
+            color: #ccd6f6;
+            margin-bottom: 16px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        label {
+            display: block;
+            font-size: 0.85rem;
+            color: #8892b0;
+            margin-bottom: 6px;
+            font-weight: 500;
+        }
+
+        .file-drop {
+            border: 2px dashed rgba(100, 255, 218, 0.3);
+            border-radius: 8px;
+            padding: 40px 20px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+            margin-bottom: 16px;
+            position: relative;
+        }
+
+        .file-drop:hover, .file-drop.dragover {
+            border-color: #64ffda;
+            background: rgba(100, 255, 218, 0.05);
+        }
+
+        .file-drop.has-file {
+            border-color: #64ffda;
+            border-style: solid;
+            padding: 16px 20px;
+        }
+
+        .file-drop input[type="file"] {
+            position: absolute;
+            inset: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        .file-drop .drop-text {
+            color: #8892b0;
+            font-size: 0.9rem;
+        }
+
+        .file-drop .drop-text strong {
+            color: #64ffda;
+        }
+
+        .file-info {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            color: #ccd6f6;
+            font-size: 0.9rem;
+        }
+
+        .file-info .file-name {
+            font-weight: 600;
+        }
+
+        .file-info .file-size {
+            color: #8892b0;
+            font-size: 0.8rem;
+        }
+
+        .row {
+            display: flex;
+            gap: 16px;
+            margin-bottom: 16px;
+        }
+
+        .row > * {
+            flex: 1;
+        }
+
+        select {
+            width: 100%;
+            padding: 10px 12px;
+            background: rgba(255, 255, 255, 0.07);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 8px;
+            color: #ccd6f6;
+            font-size: 0.9rem;
+            appearance: none;
+            cursor: pointer;
+        }
+
+        select option {
+            background: #1a1a2e;
+            color: #ccd6f6;
+        }
+
+        .btn {
+            width: 100%;
+            padding: 14px 20px;
+            border: none;
+            border-radius: 8px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #64ffda, #48c9b0);
+            color: #0a192f;
+        }
+
+        .btn-primary:hover:not(:disabled) {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 20px rgba(100, 255, 218, 0.3);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .btn-stop {
+            background: rgba(255, 82, 82, 0.2);
+            border: 1px solid rgba(255, 82, 82, 0.4);
+            color: #ff5252;
+            margin-top: 10px;
+        }
+
+        .btn-stop:hover {
+            background: rgba(255, 82, 82, 0.3);
+        }
+
+        .btn-download {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: #fff;
+            text-decoration: none;
+            display: block;
+            text-align: center;
+            margin-top: 10px;
+        }
+
+        .btn-download:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 20px rgba(102, 126, 234, 0.3);
+        }
+
+        /* Progress section */
+        .progress-section {
+            display: none;
+        }
+
+        .progress-section.active {
+            display: block;
+        }
+
+        .progress-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+
+        .progress-header .status {
+            font-size: 0.85rem;
+            color: #8892b0;
+        }
+
+        .progress-header .percent {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: #64ffda;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+            overflow: hidden;
+            margin-bottom: 16px;
+        }
+
+        .progress-bar .fill {
+            height: 100%;
+            background: linear-gradient(90deg, #64ffda, #48c9b0);
+            border-radius: 3px;
+            transition: width 0.3s ease;
+            width: 0%;
+        }
+
+        .log-area {
+            background: #0d1117;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 8px;
+            padding: 16px;
+            height: 250px;
+            overflow-y: auto;
+            font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+            font-size: 0.8rem;
+            line-height: 1.6;
+            color: #8892b0;
+        }
+
+        .log-area .log-line {
+            margin-bottom: 2px;
+        }
+
+        .log-area .log-line.error {
+            color: #ff5252;
+        }
+
+        .log-area .log-line.success {
+            color: #64ffda;
+        }
+
+        .cost-badge {
+            display: inline-block;
+            background: rgba(100, 255, 218, 0.1);
+            border: 1px solid rgba(100, 255, 218, 0.2);
+            border-radius: 20px;
+            padding: 4px 12px;
+            font-size: 0.8rem;
+            color: #64ffda;
+            margin-top: 8px;
+        }
+
+        .sections-preview {
+            max-height: 200px;
+            overflow-y: auto;
+            margin-top: 12px;
+        }
+
+        .sections-preview .section-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 6px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            font-size: 0.82rem;
+        }
+
+        .sections-preview .section-item .section-title {
+            color: #ccd6f6;
+        }
+
+        .sections-preview .section-item .section-chars {
+            color: #8892b0;
+            flex-shrink: 0;
+            margin-left: 12px;
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        /* Scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.15);
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>md2audiobook</h1>
+            <p>Convert markdown files to audiobooks using OpenAI TTS</p>
+        </div>
+
+        <!-- File Upload -->
+        <div class="card">
+            <h2>Markdown File</h2>
+            <div class="file-drop" id="fileDrop">
+                <input type="file" id="fileInput" accept=".md,.markdown,.txt">
+                <div class="drop-text" id="dropText">
+                    Drop your markdown file here or <strong>browse</strong>
+                </div>
+                <div class="file-info hidden" id="fileInfo">
+                    <span class="file-name" id="fileName"></span>
+                    <span class="file-size" id="fileSize"></span>
+                </div>
+            </div>
+
+            <div id="sectionsPreview" class="hidden">
+                <label>Sections found:</label>
+                <div class="sections-preview" id="sectionsList"></div>
+            </div>
+        </div>
+
+        <!-- Settings -->
+        <div class="card">
+            <h2>Settings</h2>
+            <div class="row">
+                <div>
+                    <label for="voiceSelect">Voice</label>
+                    <select id="voiceSelect">
+                        <option value="onyx" selected>Onyx — deep, authoritative</option>
+                        <option value="nova">Nova — warm, clear</option>
+                        <option value="fable">Fable — British, expressive</option>
+                        <option value="echo">Echo — neutral male</option>
+                        <option value="shimmer">Shimmer — expressive female</option>
+                        <option value="alloy">Alloy — balanced, neutral</option>
+                        <option value="ash">Ash — conversational male</option>
+                        <option value="ballad">Ballad — soft, melodic</option>
+                        <option value="coral">Coral — warm, friendly</option>
+                        <option value="sage">Sage — calm, measured</option>
+                        <option value="verse">Verse</option>
+                        <option value="marin">Marin</option>
+                        <option value="cedar">Cedar</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="modelSelect">Model</label>
+                    <select id="modelSelect">
+                        <option value="tts-1" selected>tts-1 — faster, cheaper</option>
+                        <option value="tts-1-hd">tts-1-hd — higher quality</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="costEstimate" class="hidden">
+                <span class="cost-badge" id="costBadge"></span>
+            </div>
+        </div>
+
+        <!-- Generate Button -->
+        <div class="card">
+            <button class="btn btn-primary" id="generateBtn" disabled>Generate Audiobook</button>
+            <button class="btn btn-stop hidden" id="stopBtn">Stop</button>
+            <a class="btn btn-download hidden" id="downloadBtn" href="#">Download MP3</a>
+        </div>
+
+        <!-- Progress -->
+        <div class="card progress-section" id="progressSection">
+            <h2>Progress</h2>
+            <div class="progress-header">
+                <span class="status" id="statusText">Starting...</span>
+                <span class="percent" id="percentText">0%</span>
+            </div>
+            <div class="progress-bar">
+                <div class="fill" id="progressFill"></div>
+            </div>
+            <div class="log-area" id="logArea"></div>
+        </div>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('fileInput');
+        const fileDrop = document.getElementById('fileDrop');
+        const dropText = document.getElementById('dropText');
+        const fileInfo = document.getElementById('fileInfo');
+        const fileName = document.getElementById('fileName');
+        const fileSize = document.getElementById('fileSize');
+        const sectionsPreview = document.getElementById('sectionsPreview');
+        const sectionsList = document.getElementById('sectionsList');
+        const voiceSelect = document.getElementById('voiceSelect');
+        const modelSelect = document.getElementById('modelSelect');
+        const costEstimate = document.getElementById('costEstimate');
+        const costBadge = document.getElementById('costBadge');
+        const generateBtn = document.getElementById('generateBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const progressSection = document.getElementById('progressSection');
+        const statusText = document.getElementById('statusText');
+        const percentText = document.getElementById('percentText');
+        const progressFill = document.getElementById('progressFill');
+        const logArea = document.getElementById('logArea');
+
+        let selectedFile = null;
+        let eventSource = null;
+
+        // File selection
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                handleFile(e.target.files[0]);
+            }
+        });
+
+        // Drag and drop
+        fileDrop.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            fileDrop.classList.add('dragover');
+        });
+
+        fileDrop.addEventListener('dragleave', () => {
+            fileDrop.classList.remove('dragover');
+        });
+
+        fileDrop.addEventListener('drop', (e) => {
+            e.preventDefault();
+            fileDrop.classList.remove('dragover');
+            if (e.dataTransfer.files.length > 0) {
+                handleFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        function handleFile(file) {
+            selectedFile = file;
+            fileDrop.classList.add('has-file');
+            dropText.classList.add('hidden');
+            fileInfo.classList.remove('hidden');
+            fileName.textContent = file.name;
+            fileSize.textContent = formatSize(file.size);
+            downloadBtn.classList.add('hidden');
+
+            // Upload and analyze
+            const formData = new FormData();
+            formData.append('file', file);
+            fetch('/api/analyze', { method: 'POST', body: formData })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) {
+                        addLog(data.error, 'error');
+                        return;
+                    }
+                    // Show sections
+                    sectionsList.innerHTML = '';
+                    data.sections.forEach(s => {
+                        const div = document.createElement('div');
+                        div.className = 'section-item';
+                        div.innerHTML = `<span class="section-title">${escapeHtml(s.title)}</span><span class="section-chars">${s.chars.toLocaleString()} chars</span>`;
+                        sectionsList.appendChild(div);
+                    });
+                    sectionsPreview.classList.remove('hidden');
+
+                    // Show cost
+                    updateCost(data.total_chars);
+
+                    generateBtn.disabled = false;
+                });
+        }
+
+        function updateCost(totalChars) {
+            const model = modelSelect.value;
+            const rate = model === 'tts-1-hd' ? 30 : 15;
+            const cost = (totalChars / 1_000_000) * rate;
+            costBadge.textContent = `${totalChars.toLocaleString()} characters ~ $${cost.toFixed(2)} (${model})`;
+            costEstimate.classList.remove('hidden');
+        }
+
+        modelSelect.addEventListener('change', () => {
+            const badge = costBadge.textContent;
+            const match = badge.match(/([\d,]+) characters/);
+            if (match) {
+                const chars = parseInt(match[1].replace(/,/g, ''));
+                updateCost(chars);
+            }
+        });
+
+        // Generate
+        generateBtn.addEventListener('click', () => {
+            if (!selectedFile) return;
+
+            const formData = new FormData();
+            formData.append('file', selectedFile);
+            formData.append('voice', voiceSelect.value);
+            formData.append('model', modelSelect.value);
+
+            generateBtn.disabled = true;
+            stopBtn.classList.remove('hidden');
+            downloadBtn.classList.add('hidden');
+            progressSection.classList.add('active');
+            logArea.innerHTML = '';
+            progressFill.style.width = '0%';
+            percentText.textContent = '0%';
+            statusText.textContent = 'Starting...';
+
+            fetch('/api/generate', { method: 'POST', body: formData })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) {
+                        addLog(data.error, 'error');
+                        resetUI();
+                        return;
+                    }
+                    // Start listening for progress
+                    startEventStream(data.job_id);
+                });
+        });
+
+        function startEventStream(jobId) {
+            if (eventSource) eventSource.close();
+            eventSource = new EventSource(`/api/progress/${jobId}`);
+
+            eventSource.addEventListener('log', (e) => {
+                const data = JSON.parse(e.data);
+                addLog(data.message, data.level);
+            });
+
+            eventSource.addEventListener('progress', (e) => {
+                const data = JSON.parse(e.data);
+                const pct = Math.round((data.current / data.total) * 100);
+                progressFill.style.width = `${pct}%`;
+                percentText.textContent = `${pct}%`;
+                statusText.textContent = `Chunk ${data.current} of ${data.total}`;
+            });
+
+            eventSource.addEventListener('done', (e) => {
+                const data = JSON.parse(e.data);
+                progressFill.style.width = '100%';
+                percentText.textContent = '100%';
+                statusText.textContent = 'Complete!';
+                addLog(`Done! File size: ${data.file_size}`, 'success');
+
+                downloadBtn.href = `/api/download/${data.job_id}`;
+                downloadBtn.download = data.filename;
+                downloadBtn.classList.remove('hidden');
+
+                stopBtn.classList.add('hidden');
+                generateBtn.disabled = false;
+                eventSource.close();
+            });
+
+            eventSource.addEventListener('error_msg', (e) => {
+                const data = JSON.parse(e.data);
+                addLog(`Error: ${data.message}`, 'error');
+                resetUI();
+                eventSource.close();
+            });
+
+            eventSource.onerror = () => {
+                eventSource.close();
+            };
+        }
+
+        // Stop
+        stopBtn.addEventListener('click', () => {
+            fetch('/api/stop', { method: 'POST' });
+            addLog('Stopping...', 'error');
+            resetUI();
+        });
+
+        function resetUI() {
+            generateBtn.disabled = false;
+            stopBtn.classList.add('hidden');
+        }
+
+        function addLog(message, level = 'info') {
+            const div = document.createElement('div');
+            div.className = `log-line ${level}`;
+            div.textContent = message;
+            logArea.appendChild(div);
+            logArea.scrollTop = logArea.scrollHeight;
+        }
+
+        function formatSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+        }
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>
