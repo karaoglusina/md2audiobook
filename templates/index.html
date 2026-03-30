@@ -41,6 +41,25 @@
             font-size: 0.95rem;
         }
 
+        .header-tools {
+            margin-top: 12px;
+        }
+
+        .link-btn {
+            background: none;
+            border: none;
+            color: #64ffda;
+            font-size: 0.85rem;
+            cursor: pointer;
+            text-decoration: underline;
+            padding: 4px 8px;
+            font-family: inherit;
+        }
+
+        .link-btn:hover {
+            color: #9effec;
+        }
+
         .card {
             background: rgba(255, 255, 255, 0.05);
             border: 1px solid rgba(255, 255, 255, 0.1);
@@ -328,6 +347,9 @@
         <div class="header">
             <h1>md2audiobook</h1>
             <p>Convert markdown files to audiobooks using OpenAI TTS</p>
+            <p class="header-tools">
+                <button type="button" class="link-btn" id="cleanCacheBtn" title="Delete cached TTS chunks under uploads">Clear chunk cache</button>
+            </p>
         </div>
 
         <!-- File Upload -->
@@ -379,6 +401,13 @@
                         <option value="tts-1-hd">tts-1-hd — higher quality</option>
                     </select>
                 </div>
+                <div>
+                    <label for="formatSelect">Output</label>
+                    <select id="formatSelect">
+                        <option value="mp3" selected>MP3 — single file</option>
+                        <option value="m4b">M4B — AAC + chapters (needs ffmpeg)</option>
+                    </select>
+                </div>
             </div>
 
             <div id="costEstimate" class="hidden">
@@ -390,7 +419,7 @@
         <div class="card">
             <button class="btn btn-primary" id="generateBtn" disabled>Generate Audiobook</button>
             <button class="btn btn-stop hidden" id="stopBtn">Stop</button>
-            <a class="btn btn-download hidden" id="downloadBtn" href="#">Download MP3</a>
+            <a class="btn btn-download hidden" id="downloadBtn" href="#">Download</a>
         </div>
 
         <!-- Progress -->
@@ -418,6 +447,7 @@
         const sectionsList = document.getElementById('sectionsList');
         const voiceSelect = document.getElementById('voiceSelect');
         const modelSelect = document.getElementById('modelSelect');
+        const formatSelect = document.getElementById('formatSelect');
         const costEstimate = document.getElementById('costEstimate');
         const costBadge = document.getElementById('costBadge');
         const generateBtn = document.getElementById('generateBtn');
@@ -428,9 +458,26 @@
         const percentText = document.getElementById('percentText');
         const progressFill = document.getElementById('progressFill');
         const logArea = document.getElementById('logArea');
+        const cleanCacheBtn = document.getElementById('cleanCacheBtn');
 
         let selectedFile = null;
         let eventSource = null;
+
+        cleanCacheBtn.addEventListener('click', () => {
+            if (!confirm('Delete all cached TTS chunk files under uploads? Next runs will re-fetch audio from the API.')) {
+                return;
+            }
+            fetch('/api/clean-cache', { method: 'POST' })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) {
+                        alert(data.error);
+                        return;
+                    }
+                    alert(`Removed ${data.removed_trees} cache folder(s), ~${data.mb_freed} MiB freed.`);
+                })
+                .catch(() => alert('Request failed'));
+        });
 
         // File selection
         fileInput.addEventListener('change', (e) => {
@@ -481,7 +528,9 @@
                     data.sections.forEach(s => {
                         const div = document.createElement('div');
                         div.className = 'section-item';
-                        div.innerHTML = `<span class="section-title">${escapeHtml(s.title)}</span><span class="section-chars">${s.chars.toLocaleString()} chars</span>`;
+                        const lvl = s.level || 1;
+                        const pad = '&nbsp;'.repeat(Math.max(0, (lvl - 1) * 3));
+                        div.innerHTML = `<span class="section-title">${pad}${escapeHtml(s.title)}</span><span class="section-chars">${s.chars.toLocaleString()} chars</span>`;
                         sectionsList.appendChild(div);
                     });
                     sectionsPreview.classList.remove('hidden');
@@ -518,6 +567,7 @@
             formData.append('file', selectedFile);
             formData.append('voice', voiceSelect.value);
             formData.append('model', modelSelect.value);
+            formData.append('format', formatSelect.value);
 
             generateBtn.disabled = true;
             stopBtn.classList.remove('hidden');
@@ -567,6 +617,7 @@
 
                 downloadBtn.href = `/api/download/${data.job_id}`;
                 downloadBtn.download = data.filename;
+                downloadBtn.textContent = data.filename.toLowerCase().endsWith('.m4b') ? 'Download M4B' : 'Download MP3';
                 downloadBtn.classList.remove('hidden');
 
                 stopBtn.classList.add('hidden');

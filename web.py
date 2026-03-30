@@ -15,12 +15,17 @@ from flask import Flask, Response, jsonify, render_template, request, send_file
 from md2audiobook import (
     DEFAULT_MODEL,
     DEFAULT_VOICE,
+    FORMAT_M4B,
+    FORMAT_MP3,
+    apply_audiobook_tags,
     audiobook_chunk_cache_dir,
+    build_chunk_plan,
+    clean_audiobook_caches,
     clean_for_speech,
+    combine_aac_chunks_to_m4b,
     combine_mp3_files,
     generate_section_header,
     parse_markdown_to_sections,
-    split_into_chunks,
     synthesize_speech,
 )
 from openai import OpenAI
@@ -36,6 +41,21 @@ UPLOAD_DIR = Path("uploads")
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/api/clean-cache", methods=["POST"])
+def clean_cache():
+    """Remove all .audiobook_cache directories under uploads/."""
+    UPLOAD_DIR.mkdir(exist_ok=True)
+    n, b = clean_audiobook_caches(UPLOAD_DIR)
+    return jsonify(
+        {
+            "ok": True,
+            "removed_trees": n,
+            "bytes_freed": b,
+            "mb_freed": round(b / (1024 * 1024), 2),
+        }
+    )
 
 
 @app.route("/api/analyze", methods=["POST"])
@@ -62,7 +82,9 @@ def analyze():
         section_text = f"{header_text}.\n\n{body_text}"
         chars = len(section_text)
         total_chars += chars
-        section_info.append({"title": section["title"], "chars": chars})
+        section_info.append(
+            {"title": section["title"], "chars": chars, "level": section.get("level", 1)}
+        )
 
     return jsonify(
         {
@@ -85,10 +107,17 @@ def generate():
 
     voice = request.form.get("voice", DEFAULT_VOICE)
     model = request.form.get("model", DEFAULT_MODEL)
+    out_fmt = (request.form.get("format") or FORMAT_MP3).lower()
+    if out_fmt not in (FORMAT_MP3, FORMAT_M4B):
+        return jsonify({"error": "Invalid format"}), 400
 
     UPLOAD_DIR.mkdir(exist_ok=True)
     filepath = UPLOAD_DIR / file.filename
     file.save(filepath)
+
+    stem = Path(file.filename).stem
+    ext = ".mp3" if out_fmt == FORMAT_MP3 else ".m4b"
+    mimetype = "audio/mpeg" if out_fmt == FORMAT_MP3 else "audio/mp4"
 
     job_id = str(uuid.uuid4())[:8]
     job = {
@@ -96,10 +125,12 @@ def generate():
         "filepath": filepath,
         "voice": voice,
         "model": model,
+        "output_format": out_fmt,
+        "mimetype": mimetype,
         "queue": queue.Queue(),
         "stop": threading.Event(),
         "output_path": None,
-        "output_filename": Path(file.filename).stem + ".mp3",
+        "output_filename": stem + ext,
     }
     jobs[job_id] = job
 
@@ -126,25 +157,23 @@ def run_generation(job: dict):
         voice = job["voice"]
         model = job["model"]
 
+        out_fmt = job["output_format"]
+        response_format = "mp3" if out_fmt == FORMAT_MP3 else "aac"
+        cache_fmt = "mp3" if out_fmt == FORMAT_MP3 else "aac"
+        chunk_suffix = ".mp3" if out_fmt == FORMAT_MP3 else ".aac"
+
         log(f"Parsing {filepath.name}...")
         sections = parse_markdown_to_sections(str(filepath))
         log(f"Found {len(sections)} sections")
 
-        # Build all chunks
-        all_chunks = []
-        for section in sections:
-            header_text = generate_section_header(section["title"])
-            body_text = clean_for_speech(section["content"])
-            section_text = f"{header_text}.\n\n{body_text}"
-            chunks = split_into_chunks(section_text)
-            all_chunks.extend(chunks)
+        all_chunks, section_per_chunk = build_chunk_plan(sections)
 
         total_chars = sum(len(c) for c in all_chunks)
         rate = 30 if model == "tts-1-hd" else 15
         cost = (total_chars / 1_000_000) * rate
-        log(f"{total_chars:,} characters, {len(all_chunks)} chunks, ~${cost:.2f}")
+        log(f"{total_chars:,} characters, {len(all_chunks)} chunks, ~${cost:.2f} ({out_fmt.upper()})")
 
-        cache_dir = audiobook_chunk_cache_dir(Path(filepath), voice, model)
+        cache_dir = audiobook_chunk_cache_dir(Path(filepath), voice, model, cache_fmt)
         log(f"Chunk cache: {cache_dir} (existing files are reused)")
 
         OUTPUT_DIR.mkdir(exist_ok=True)
@@ -155,7 +184,7 @@ def run_generation(job: dict):
                 q.put(("error_msg", {"message": "Generation stopped"}))
                 return
 
-            chunk_path = cache_dir / f"chunk_{i:04d}.mp3"
+            chunk_path = cache_dir / f"chunk_{i:04d}{chunk_suffix}"
             chunk_files.append(chunk_path)
 
             preview = chunk[:80].replace("\n", " ")
@@ -165,14 +194,26 @@ def run_generation(job: dict):
                 continue
 
             log(f"[{i + 1}/{len(all_chunks)}] {preview}...")
-            synthesize_speech(client, chunk, chunk_path, voice=voice, model=model)
+            synthesize_speech(
+                client,
+                chunk,
+                chunk_path,
+                voice=voice,
+                model=model,
+                response_format=response_format,
+            )
             progress(i + 1, len(all_chunks))
             time.sleep(0.2)
 
-        # Combine
         log("Combining audio chunks...")
         output_path = OUTPUT_DIR / job["output_filename"]
-        combine_mp3_files(chunk_files, output_path)
+        if out_fmt == FORMAT_MP3:
+            combine_mp3_files(chunk_files, output_path)
+        else:
+            combine_aac_chunks_to_m4b(chunk_files, output_path, sections, section_per_chunk)
+
+        apply_audiobook_tags(output_path)
+
         job["output_path"] = output_path
 
         file_size_mb = output_path.stat().st_size / (1024 * 1024)
@@ -231,7 +272,7 @@ def download(job_id):
         job["output_path"],
         as_attachment=True,
         download_name=job["output_filename"],
-        mimetype="audio/mpeg",
+        mimetype=job.get("mimetype", "audio/mpeg"),
     )
 
 

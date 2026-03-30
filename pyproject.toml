@@ -5,6 +5,7 @@ description = "Convert markdown files to audiobooks using OpenAI TTS"
 requires-python = ">=3.13"
 dependencies = [
     "flask>=3.1.3",
+    "mutagen>=1.47",
     "openai>=1.0.0",
     "python-dotenv>=1.0.0",
 ]
